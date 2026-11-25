@@ -1,9 +1,11 @@
 import { Plugin } from "@opencode/plugin/tui"
-import { modelFile, sidecarBinary } from "./paths"
+import { ensureModel, ensureSidecar } from "./install"
+import { resolveModel } from "./models"
 import { Sidecar } from "./sidecar"
 
 // Plugin options (all optional): language ("ru" | "en" | "auto"), prompt (vocabulary hint for whisper),
-// model (file name, default ggml-small.bin), mic, silenceMs, submit, bind.
+// model (id from src/models.ts, default "small"), mic, silenceMs, submit, bind.
+// The sidecar and the model are downloaded on first use.
 //
 // Two ways to dictate:
 //   • /voice turns voice mode on; then hold SPACE in an empty prompt (push-to-talk), release to insert.
@@ -58,10 +60,16 @@ export default Plugin.define({
     function ensure(): Promise<Sidecar> {
       if (ready) return ready
       ready = (async () => {
-        const binary = sidecarBinary()
-        if (!binary) throw new Error("opencode-voicer-sidecar not found (build it: cargo build --release in sidecar/)")
-        const model = modelFile(String(opts.model ?? "ggml-small.bin"))
-        if (!model) throw new Error("model ggml-small.bin not found (put it in ~/.cache/opencode-voicer/models/)")
+        const info = resolveModel(opts.model ?? process.env.OPENCODE_VOICER_MODEL_ID)
+        const reported = new Map<string, number>()
+        const progress = (what: string, fraction: number) => {
+          const step = Math.floor(fraction * 5) // report every 20%
+          if (reported.get(what) === step) return
+          reported.set(what, step)
+          toast(`downloading ${what === "engine" ? "the speech engine" : info.file}… ${Math.round(fraction * 100)}%`, "info")
+        }
+        const binary = await ensureSidecar(progress)
+        const model = await ensureModel(info, progress)
         const client = new Sidecar(binary)
         await client.start()
         client.onEvent((e) => {
@@ -84,15 +92,29 @@ export default Plugin.define({
 
     process.once("exit", () => sidecar?.dispose())
 
+    // First use downloads the engine and the model, which can take a while: do it in the background
+    // instead of holding a "recording" state, and tell the user when it is done.
+    let preparing = false
+    function prepare() {
+      if (sidecar || preparing) return
+      preparing = true
+      ensure()
+        .then(() => toast("voice is ready", "success"))
+        .catch((err) => toast(err instanceof Error ? err.message : String(err), "error"))
+        .finally(() => (preparing = false))
+    }
+
     // ---------- recording ----------
     async function begin(vad: boolean): Promise<boolean> {
       if (phase !== "idle") return false
+      if (!sidecar) {
+        prepare()
+        return false
+      }
       phase = "recording" // claim it synchronously so a second key event cannot start another recording
       autoStop = vad
       try {
-        const client = await ensure()
-        if (phase !== "recording") return false // cancelled while the model was loading
-        await client.request("start", { vad, silence_ms: silenceMs, mic: opts.mic ?? "" })
+        await sidecar.request("start", { vad, silence_ms: silenceMs, mic: opts.mic ?? "" })
         return true
       } catch (err) {
         phase = "idle"
@@ -220,7 +242,7 @@ export default Plugin.define({
           suggested: true,
           run: () => {
             voiceMode = !voiceMode
-            if (voiceMode) void ensure().catch((err) => toast(err instanceof Error ? err.message : String(err), "error"))
+            if (voiceMode) prepare()
             toast(
               voiceMode ? "Voice mode on: hold space in an empty prompt" : "Voice mode off",
               voiceMode ? "success" : "info",

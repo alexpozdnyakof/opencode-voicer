@@ -12,7 +12,8 @@ export const pkg = JSON.parse(readFileSync(path.join(root, "package.json"), "utf
 const exe = process.platform === "win32" ? ".exe" : ""
 const binaryName = `opencode-voicer-sidecar${exe}`
 
-export const cacheDir = path.join(process.env.XDG_CACHE_HOME ?? path.join(homedir(), ".cache"), "opencode-voicer")
+export const cacheDir =
+  process.env.OPENCODE_VOICER_CACHE ?? path.join(process.env.XDG_CACHE_HOME ?? path.join(homedir(), ".cache"), "opencode-voicer")
 export const platformKey = `${process.platform}-${process.arch}`
 
 /** Where a downloaded release of the sidecar for this plugin version lives. */
