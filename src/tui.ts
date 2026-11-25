@@ -1,0 +1,244 @@
+import { Plugin } from "@opencode/plugin/tui"
+import { modelFile, sidecarBinary } from "./paths"
+import { Sidecar } from "./sidecar"
+
+// Plugin options (all optional): language ("ru" | "en" | "auto"), prompt (vocabulary hint for whisper),
+// model (file name, default ggml-small.bin), mic, silenceMs, submit, bind.
+//
+// Two ways to dictate:
+//   • /voice turns voice mode on; then hold SPACE in an empty prompt (push-to-talk), release to insert.
+//   • ctrl+g (or /voicer): press once, speak, it stops by itself when you pause. Press again to stop early.
+const TAP_MS = 300 // released sooner than this = an accidental tap, recording is dropped
+const REPEAT_GRACE_MS = 700 // OS auto-repeat starts ~500 ms after the first press
+const REPEAT_GAP_MS = 350 // no space events for this long = key released (terminals without release events)
+
+// Phrases whisper hallucinates on silence or noise (subtitle credits, "thanks for watching", ...). Russian entries are
+// intentional: the default dictation language is Russian.
+const JUNK = [
+  /субтитры (сделал|создал|делал|подогнал)/i,
+  /dimatorzok/i,
+  /продолжение следует/i,
+  /спасибо за просмотр/i,
+  /thanks for watching/i,
+  /подписывайтесь на канал/i,
+  /редактор субтитров/i,
+  /^\[?(музыка|аплодисменты|смех|тишина|music|applause)\]?\.?$/i,
+]
+const clean = (text: string) => (JUNK.some((re) => re.test(text.trim())) ? "" : text.trim())
+
+// OpenCode v2 has no `client.tui`. The prompt is the focused OpenTUI textarea, so we insert into it directly.
+// Verified on opencode 2.3.2; if the prompt is not focused (a dialog is open) we refuse instead of typing blindly.
+type PromptInput = { insertText(text: string): void; submit?: () => void; plainText?: string }
+
+function focusedPrompt(renderer: any): PromptInput | null {
+  const focused = renderer?.currentFocusedRenderable
+  return focused && typeof focused.insertText === "function" ? (focused as PromptInput) : null
+}
+
+type Phase = "idle" | "recording" | "transcribing"
+
+export default Plugin.define({
+  id: "opencode.voicer",
+  setup(context) {
+    const opts = context.options as Record<string, any>
+    const renderer = context.renderer as any
+    const submit = opts.submit === true
+    const silenceMs = Number(opts.silenceMs ?? 1200)
+
+    let sidecar: Sidecar | null = null
+    let ready: Promise<Sidecar> | null = null
+    let phase: Phase = "idle"
+    let autoStop = false // toggle mode: the sidecar's VAD may end the recording
+    let voiceMode = false
+
+    const toast = (message: string, variant: "info" | "success" | "error" | "warning" = "info") =>
+      context.ui.toast.show({ message, variant })
+
+    // ---------- sidecar lifecycle ----------
+    function ensure(): Promise<Sidecar> {
+      if (ready) return ready
+      ready = (async () => {
+        const binary = sidecarBinary()
+        if (!binary) throw new Error("opencode-voicer-sidecar not found (build it: cargo build --release in sidecar/)")
+        const model = modelFile(String(opts.model ?? "ggml-small.bin"))
+        if (!model) throw new Error("model ggml-small.bin not found (put it in ~/.cache/opencode-voicer/models/)")
+        const client = new Sidecar(binary)
+        await client.start()
+        client.onEvent((e) => {
+          if (e.event === "speech_end" && phase === "recording" && autoStop) void finish()
+          else if (e.event === "no_speech" && phase === "recording" && autoStop) {
+            void cancel()
+            toast("nothing heard", "warning")
+          }
+        })
+        toast("loading the model…", "info")
+        await client.request("load", { model, language: opts.language ?? "ru", prompt: opts.prompt ?? "" })
+        sidecar = client
+        return client
+      })().catch((err) => {
+        ready = null
+        throw err
+      })
+      return ready
+    }
+
+    process.once("exit", () => sidecar?.dispose())
+
+    // ---------- recording ----------
+    async function begin(vad: boolean): Promise<boolean> {
+      if (phase !== "idle") return false
+      phase = "recording" // claim it synchronously so a second key event cannot start another recording
+      autoStop = vad
+      try {
+        const client = await ensure()
+        if (phase !== "recording") return false // cancelled while the model was loading
+        await client.request("start", { vad, silence_ms: silenceMs, mic: opts.mic ?? "" })
+        return true
+      } catch (err) {
+        phase = "idle"
+        toast(err instanceof Error ? err.message : String(err), "error")
+        return false
+      }
+    }
+
+    async function finish(): Promise<void> {
+      if (phase !== "recording" || !sidecar) return
+      phase = "transcribing"
+      try {
+        const result = await sidecar.request("stop")
+        const text = clean(String(result.text ?? ""))
+        if (!text) return void toast("nothing heard", "warning")
+        insert(text)
+      } catch (err) {
+        toast(err instanceof Error ? err.message : String(err), "error")
+      } finally {
+        phase = "idle"
+      }
+    }
+
+    async function cancel(): Promise<void> {
+      if (phase !== "recording") return
+      phase = "idle"
+      try {
+        await sidecar?.request("cancel")
+      } catch {}
+    }
+
+    function insert(text: string) {
+      const input = focusedPrompt(renderer)
+      if (!input) return toast(`The prompt is not focused. Text: ${text}`, "warning")
+      input.insertText(text)
+      if (submit) input.submit?.()
+      toast("inserted", "success")
+    }
+
+    // ---------- toggle mode (ctrl+g, /voicer): one press, stops on its own ----------
+    async function toggle() {
+      if (phase === "recording") return void (await finish())
+      if (phase !== "idle") return
+      if (await begin(true)) toast("● REC — speak, I stop on my own. Press again to stop now", "warning")
+    }
+
+    // ---------- hold-space push-to-talk ----------
+    let held = false
+    let heldAt = 0
+    let lastEvent = 0
+    let shown = false
+    let watcher: ReturnType<typeof setInterval> | null = null
+    let started: Promise<boolean> = Promise.resolve(false)
+
+    function promptIsEmpty(): boolean {
+      const input = focusedPrompt(renderer)
+      if (!input) return false
+      return String((input as any).plainText ?? (input as any).value ?? "").length === 0
+    }
+
+    function startHold() {
+      held = true
+      shown = false
+      heldAt = lastEvent = Date.now()
+      started = begin(false)
+      watcher = setInterval(() => {
+        const now = Date.now()
+        const quietFor = now - lastEvent
+        // fallback for terminals that do not report key release
+        if (quietFor > (now - heldAt < REPEAT_GRACE_MS ? REPEAT_GRACE_MS : REPEAT_GAP_MS)) endHold()
+        else if (now - heldAt >= TAP_MS && !shown) {
+          shown = true
+          toast("● REC — release space when you are done", "warning")
+        }
+      }, 50)
+    }
+
+    function endHold() {
+      if (!held) return
+      held = false
+      if (watcher) clearInterval(watcher)
+      watcher = null
+      const duration = Date.now() - heldAt
+      void started.then((ok) => {
+        if (!ok) return
+        return duration < TAP_MS ? cancel() : finish()
+      })
+    }
+
+    // Ask the terminal to report key release events (kitty keyboard protocol flag 2). Needs a capable terminal.
+    try {
+      const flags = Number(renderer.nativeKittyKeyboardFlags ?? 0)
+      if ((flags & 2) === 0) renderer.enableKittyKeyboard?.(flags | 2)
+    } catch {
+      /* fall back to auto-repeat gap detection */
+    }
+
+    const keys = renderer.keyInput
+    keys?.on("keypress", (key: any) => {
+      if (key.name !== "space" || key.ctrl || key.meta || key.shift || key.option) return
+      if (held) {
+        key.preventDefault?.()
+        lastEvent = Date.now()
+        return
+      }
+      if (!voiceMode || phase !== "idle" || !promptIsEmpty()) return
+      key.preventDefault?.() // do not type the space into the prompt
+      startHold()
+    })
+    keys?.on("keyrelease", (key: any) => {
+      if (key.name === "space") endHold()
+    })
+
+    context.keymap.layer(() => ({
+      mode: "global",
+      priority: 10,
+      commands: [
+        {
+          id: "voicer.mode",
+          title: "Voice: hold-space dictation on/off",
+          group: "Voicer",
+          palette: true,
+          slash: { name: "voice" },
+          enabled: () => true,
+          suggested: true,
+          run: () => {
+            voiceMode = !voiceMode
+            if (voiceMode) void ensure().catch((err) => toast(err instanceof Error ? err.message : String(err), "error"))
+            toast(
+              voiceMode ? "Voice mode on: hold space in an empty prompt" : "Voice mode off",
+              voiceMode ? "success" : "info",
+            )
+          },
+        },
+        {
+          id: "voicer.toggle",
+          title: "Voice: start/stop recording",
+          group: "Voicer",
+          bind: (opts.bind as string | undefined) ?? "ctrl+g",
+          palette: true,
+          slash: { name: "voicer", aliases: ["v"] },
+          enabled: () => true,
+          run: () => void toggle(),
+        },
+      ],
+      bindings: ["voicer.mode", "voicer.toggle"],
+    }))
+  },
+})
