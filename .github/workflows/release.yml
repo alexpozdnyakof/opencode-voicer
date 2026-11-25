@@ -1,0 +1,93 @@
+name: Release
+
+# Push a tag like v0.1.0 (it must match package.json) to build the sidecar for every platform,
+# publish the GitHub release the plugin downloads from, and publish the npm package.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+  id-token: write
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Tag must match package.json
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          test "v${version}" = "${GITHUB_REF_NAME}" || { echo "tag ${GITHUB_REF_NAME} != package.json v${version}"; exit 1; }
+      - run: npm ci
+      - run: npm test
+
+  build:
+    needs: check
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          # key = `${process.platform}-${process.arch}` of the machines that download the asset
+          - { os: macos-14, key: darwin-arm64, features: "--features metal" }
+          - { os: macos-15-intel, key: darwin-x64, features: "--features metal" }
+          - { os: ubuntu-24.04, key: linux-x64, features: "" }
+          - { os: ubuntu-24.04-arm, key: linux-arm64, features: "" }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: sidecar
+          key: ${{ matrix.key }}
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y cmake libasound2-dev pkg-config
+      - name: Build the sidecar
+        working-directory: sidecar
+        run: cargo build --release ${{ matrix.features }}
+      - name: Package
+        run: node scripts/package-sidecar.mjs sidecar/target/release/opencode-voicer-sidecar dist ${{ matrix.key }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sidecar-${{ matrix.key }}
+          path: dist/*.tar.gz
+
+  github-release:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Merge checksums
+        working-directory: dist
+        run: |
+          sha256sum *.tar.gz > SHA256SUMS
+          cat SHA256SUMS
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true
+
+  npm:
+    needs: github-release
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+      - run: npm publish --provenance --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
