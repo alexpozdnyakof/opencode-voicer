@@ -7,8 +7,19 @@
   "exports": {
     "./tui": "./src/tui.ts"
   },
-  "files": ["src", "README.md", "LICENSE"],
+  "files": [
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
   "dependencies": {
     "@opencode/plugin": "latest"
+  },
+  "scripts": {
+    "test": "tsx --test test/*.test.ts"
+  },
+  "devDependencies": {
+    "tsx": "^4.20.6",
+    "@types/node": "^22.0.0"
   }
 }
