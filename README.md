@@ -8,7 +8,8 @@ microphone, detects when you stop talking and transcribes with whisper.cpp.
 - **`ctrl+g`** (`/voicer`): press once, speak, it stops when you pause. Press again to stop early.
 - Text is inserted into the prompt as a draft; nothing is sent unless `submit: true`.
 
-> Status: early. Verified on opencode 2.3.2 + macOS (Apple Silicon). Linux builds in CI but is untested by hand.
+> Status: early. Verified by hand only on opencode 2.3.2 + macOS (Apple Silicon), with a locally packaged release.
+> The release workflow, the Linux and Intel macOS builds, and `opencode plugin opencode-voicer` from npm have not run yet.
 
 ## Install
 
