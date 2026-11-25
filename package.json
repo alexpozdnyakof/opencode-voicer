@@ -1,0 +1,14 @@
+{
+  "name": "opencode-voicer",
+  "version": "0.1.0",
+  "description": "Local voice input for the OpenCode v2 TUI: hold space to dictate, powered by a Rust whisper.cpp sidecar.",
+  "type": "module",
+  "license": "MIT",
+  "exports": {
+    "./tui": "./src/tui.ts"
+  },
+  "files": ["src", "README.md", "LICENSE"],
+  "dependencies": {
+    "@opencode/plugin": "latest"
+  }
+}
