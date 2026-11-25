@@ -13,7 +13,7 @@
     "LICENSE"
   ],
   "dependencies": {
-    "@opencode/plugin": "latest"
+    "@opencode/plugin": "^2.3.0"
   },
   "scripts": {
     "test": "tsx --test test/*.test.ts"
