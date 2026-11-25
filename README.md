@@ -5,10 +5,40 @@ microphone, detects when you stop talking and transcribes with whisper.cpp.
 
 - **Hold space** (after `/voice`) in an empty prompt: push-to-talk. Needs a terminal that reports key release
   (Ghostty, kitty, WezTerm, iTerm2…); elsewhere it falls back to detecting the end of key auto-repeat.
-- **`ctrl+g`** (`/voicer`): press once, speak, it stops when you pause.
+- **`ctrl+g`** (`/voicer`): press once, speak, it stops when you pause. Press again to stop early.
 - Text is inserted into the prompt as a draft; nothing is sent unless `submit: true`.
 
-> Status: early. Verified on opencode 2.3.2 + macOS. The sidecar builds on Linux but is untested there.
+> Status: early. Verified on opencode 2.3.2 + macOS (Apple Silicon). Linux builds in CI but is untested by hand.
+
+## Install
+
+```bash
+opencode plugin opencode-voicer
+```
+
+Restart OpenCode, run `/voice`. On first use the plugin downloads, in the background:
+
+1. the prebuilt sidecar for your platform from this repo's GitHub release, verified against `SHA256SUMS`;
+2. a whisper model (default `small`, 465 MB) from Hugging Face, resumable and verified by SHA-256.
+
+Both land in `~/.cache/opencode-voicer/`. When it says "voice is ready", hold space.
+
+### Options
+
+Set them in the plugin entry of your OpenCode config.
+
+| option | default | meaning |
+|---|---|---|
+| `model` | `small` | model id: `tiny-q5_1`, `base-q5_1`, `base`, `small-q5_1`, `small`, `medium-q5_0`, `turbo-q5_0`, `turbo` |
+| `language` | `ru` | `ru`, `en`, … or `auto` |
+| `prompt` | empty | vocabulary hint for whisper, e.g. `OpenCode, TypeScript, sidebar` |
+| `mic` | system default | input device name |
+| `silenceMs` | `1200` | pause that ends a phrase in `ctrl+g` mode |
+| `submit` | `false` | send the prompt right after inserting the text |
+| `bind` | `ctrl+g` | key for toggle mode |
+
+Environment overrides: `OPENCODE_VOICER_CACHE`, `OPENCODE_VOICER_SIDECAR` (use your own binary),
+`OPENCODE_VOICER_MODEL` (use your own model file).
 
 ## Layout
 
@@ -16,20 +46,28 @@ microphone, detects when you stop talking and transcribes with whisper.cpp.
 |---|---|
 | `src/tui.ts` | TUI plugin: commands, hold-space, prompt insertion |
 | `src/sidecar.ts` | JSON-lines client for the sidecar |
-| `src/paths.ts` | where the sidecar binary and models are looked up |
+| `src/install.ts`, `src/download.ts`, `src/models.ts` | first-run installer: verified, resumable downloads and the model catalog |
+| `src/paths.ts` | where the binary and models are looked up |
 | `sidecar/` | Rust: `cpal` capture, energy VAD, `whisper-rs` |
+| `scripts/package-sidecar.mjs` | packs a built sidecar into a release asset |
 
 ## Development
 
 ```bash
+npm ci && npm test                       # installer tests, no network needed
 cd sidecar
-cargo test --no-default-features        # VAD + resampler, no cmake needed
-cargo build --release --features metal  # macOS, needs cmake; Linux: plain `cargo build --release`
+cargo test --no-default-features         # VAD + resampler, no cmake needed
+cargo build --release --features metal   # macOS (needs cmake); Linux: `cargo build --release`
 ```
 
-Link the plugin into a project: `ln -s <this repo> .opencode/plugins/opencode-voicer`.
-Model: put `ggml-small.bin` into `~/.cache/opencode-voicer/models/` (or set `OPENCODE_VOICER_MODEL`).
-Binary: `OPENCODE_VOICER_SIDECAR=/path/to/opencode-voicer-sidecar` overrides the lookup.
+A development build in `sidecar/target/` is picked up automatically. Link the plugin into a project with
+`ln -s <this repo> .opencode/plugins/opencode-voicer`.
+
+### Releasing
+
+Bump `version` in `package.json`, then push a matching tag (`v0.1.0`). The release workflow builds the sidecar for
+macOS (arm64, x64) and Linux (x64, arm64), publishes the GitHub release with `SHA256SUMS`, then publishes to npm
+(needs the `NPM_TOKEN` secret). The plugin downloads the assets of the release that matches its own version.
 
 ## Sidecar protocol
 
