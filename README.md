@@ -18,7 +18,7 @@ microphone, detects when you stop talking and transcribes with whisper.cpp.
 opencode plugin add opencode-voicer
 ```
 
-Restart OpenCode, run `/voice`. On first use the plugin downloads, in the background:
+Restart OpenCode, run `/voice` (the choice is remembered between launches, in `~/.cache/opencode-voicer/state.json`). On first use the plugin downloads, in the background:
 
 1. the prebuilt sidecar for your platform from this repo's GitHub release, verified against `SHA256SUMS`;
 2. a whisper model (default `small`, 465 MB) from Hugging Face, resumable and verified by SHA-256.
@@ -43,7 +43,7 @@ string form, which has no options):
 | `silenceMs` | `1200` | pause that ends a phrase in `ctrl+g` mode |
 | `submit` | `false` | send the prompt right after inserting the text |
 | `bind` | `ctrl+g` | key for toggle mode |
-| `voiceMode` | `false` | start with hold-space dictation already on, no `/voice` needed (warms the engine at startup) |
+| `voiceMode` | `false` | default for hold-space dictation on a fresh install; the last `/voice` choice overrides it |
 
 Environment overrides: `OPENCODE_VOICER_CACHE`, `OPENCODE_VOICER_SIDECAR` (use your own binary),
 `OPENCODE_VOICER_MODEL` (use your own model file).

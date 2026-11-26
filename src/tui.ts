@@ -2,10 +2,11 @@ import { Plugin } from "@opencode/plugin/tui"
 import { ensureModel, ensureSidecar } from "./install"
 import { resolveModel } from "./models"
 import { Sidecar } from "./sidecar"
+import { loadState, saveState } from "./state"
 
 // Plugin options (all optional): language ("ru" | "en" | "auto"), prompt (vocabulary hint for whisper),
-// model (id from src/models.ts, default "small"), mic, silenceMs, submit, bind, voiceMode (start with
-// hold-space dictation on, no /voice needed).
+// model (id from src/models.ts, default "small"), mic, silenceMs, submit, bind, voiceMode (default for
+// hold-space dictation; /voice overrides it and the choice is remembered in the cache dir).
 // The sidecar and the model are downloaded on first use.
 //
 // Two ways to dictate:
@@ -52,7 +53,8 @@ export default Plugin.define({
     let ready: Promise<Sidecar> | null = null
     let phase: Phase = "idle"
     let autoStop = false // toggle mode: the sidecar's VAD may end the recording
-    let voiceMode = opts.voiceMode === true // option: start with hold-space dictation already on
+    // The last /voice choice wins; the voiceMode option is only the default for a fresh install.
+    let voiceMode = loadState().voiceMode ?? opts.voiceMode === true
 
     const toast = (message: string, variant: "info" | "success" | "error" | "warning" = "info") =>
       context.ui.toast.show({ message, variant })
@@ -244,6 +246,7 @@ export default Plugin.define({
           suggested: true,
           run: () => {
             voiceMode = !voiceMode
+            saveState({ voiceMode })
             if (voiceMode) prepare()
             toast(
               voiceMode ? "Voice mode on: hold space in an empty prompt" : "Voice mode off",
