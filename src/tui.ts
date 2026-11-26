@@ -4,7 +4,8 @@ import { resolveModel } from "./models"
 import { Sidecar } from "./sidecar"
 
 // Plugin options (all optional): language ("ru" | "en" | "auto"), prompt (vocabulary hint for whisper),
-// model (id from src/models.ts, default "small"), mic, silenceMs, submit, bind.
+// model (id from src/models.ts, default "small"), mic, silenceMs, submit, bind, voiceMode (start with
+// hold-space dictation on, no /voice needed).
 // The sidecar and the model are downloaded on first use.
 //
 // Two ways to dictate:
@@ -51,7 +52,7 @@ export default Plugin.define({
     let ready: Promise<Sidecar> | null = null
     let phase: Phase = "idle"
     let autoStop = false // toggle mode: the sidecar's VAD may end the recording
-    let voiceMode = false
+    let voiceMode = opts.voiceMode === true // option: start with hold-space dictation already on
 
     const toast = (message: string, variant: "info" | "success" | "error" | "warning" = "info") =>
       context.ui.toast.show({ message, variant })
@@ -103,6 +104,7 @@ export default Plugin.define({
         .catch((err) => toast(err instanceof Error ? err.message : String(err), "error"))
         .finally(() => (preparing = false))
     }
+    if (voiceMode) prepare() // opted in: warm the engine now so the first hold-space is not lost
 
     // ---------- recording ----------
     async function begin(vad: boolean): Promise<boolean> {

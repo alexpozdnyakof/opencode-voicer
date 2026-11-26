@@ -8,13 +8,14 @@ microphone, detects when you stop talking and transcribes with whisper.cpp.
 - **`ctrl+g`** (`/voicer`): press once, speak, it stops when you pause. Press again to stop early.
 - Text is inserted into the prompt as a draft; nothing is sent unless `submit: true`.
 
-> Status: early. Verified by hand only on opencode 2.3.2 + macOS (Apple Silicon), with a locally packaged release.
-> The release workflow, the Linux and Intel macOS builds, and `opencode plugin opencode-voicer` from npm have not run yet.
+> Status: early. Dictation is verified by hand only on opencode 2.3.2 + macOS (Apple Silicon).
+> The release workflow, the Linux/Intel builds and `opencode plugin add` from npm ran successfully in CI, but the Linux
+> and Intel binaries have not been run by hand.
 
 ## Install
 
 ```bash
-opencode plugin opencode-voicer
+opencode plugin add opencode-voicer
 ```
 
 Restart OpenCode, run `/voice`. On first use the plugin downloads, in the background:
@@ -26,7 +27,12 @@ Both land in `~/.cache/opencode-voicer/`. When it says "voice is ready", hold sp
 
 ### Options
 
-Set them in the plugin entry of your OpenCode config.
+Set them in `~/.config/opencode/cli.json`. Use the object form of the plugin entry (`opencode plugin add` writes the plain
+string form, which has no options):
+
+```json
+{ "plugins": [{ "package": "opencode-voicer", "options": { "language": "en", "voiceMode": true } }] }
+```
 
 | option | default | meaning |
 |---|---|---|
@@ -37,6 +43,7 @@ Set them in the plugin entry of your OpenCode config.
 | `silenceMs` | `1200` | pause that ends a phrase in `ctrl+g` mode |
 | `submit` | `false` | send the prompt right after inserting the text |
 | `bind` | `ctrl+g` | key for toggle mode |
+| `voiceMode` | `false` | start with hold-space dictation already on, no `/voice` needed (warms the engine at startup) |
 
 Environment overrides: `OPENCODE_VOICER_CACHE`, `OPENCODE_VOICER_SIDECAR` (use your own binary),
 `OPENCODE_VOICER_MODEL` (use your own model file).
