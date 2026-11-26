@@ -1,6 +1,6 @@
 [package]
 name = "opencode-voicer-sidecar"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "Local mic capture + VAD + whisper.cpp for opencode-voicer, driven over stdin/stdout JSON lines"
 license = "MIT"
