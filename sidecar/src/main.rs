@@ -7,7 +7,10 @@
 //!   {"cmd":"mics"}                                                               -> {"event":"mics","mics":[...]}
 //!   {"cmd":"start","vad":true,"silence_ms":1200,"mic":"name"}                    -> {"event":"recording"}
 //!        …later, unsolicited:  {"event":"speech_end"} | {"event":"no_speech"}
+//!   {"cmd":"start","stream":true,"phrase_ms":600}                                -> {"event":"recording"}
+//!        …later, unsolicited:  {"event":"partial","text":"…"} once per pause, in order
 //!   {"cmd":"stop"}                                                               -> {"event":"transcript","text":...}
+//!        (with `stream`, the text is only what was said after the last `partial`)
 //!   {"cmd":"cancel"}                                                             -> {"event":"cancelled"}
 //!   {"cmd":"status"}                                                             -> {"event":"status",...}
 //!   {"cmd":"quit"}
@@ -19,7 +22,7 @@ mod vad;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -27,6 +30,8 @@ use std::time::{Duration, Instant};
 const NO_SPEECH_AFTER: Duration = Duration::from_secs(10);
 const MAX_RECORDING: Duration = Duration::from_secs(120);
 const MIN_AUDIO_MS: u64 = 300;
+const DEFAULT_PHRASE_MS: u32 = 600;
+const CONTEXT_CHARS: usize = 200; // how much of the earlier text is shown to whisper as a hint
 
 #[derive(Deserialize, Debug, Default)]
 struct Request {
@@ -37,6 +42,8 @@ struct Request {
     prompt: Option<String>,
     vad: Option<bool>,
     silence_ms: Option<u32>,
+    stream: Option<bool>,
+    phrase_ms: Option<u32>,
     mic: Option<String>,
 }
 
@@ -64,14 +71,29 @@ struct Active {
     recorder: audio::Recorder,
     started: Instant,
     vad: bool,
+    stream: bool,
     announced_no_speech: bool,
 }
 
+enum Kind {
+    Partial,
+    Final { id: Option<u64> },
+}
+
+/// A piece of audio for the worker thread. Jobs run one at a time, in order, so events keep their order.
+struct Job {
+    audio: Vec<f32>,
+    session: u64,
+    kind: Kind,
+}
+
 struct State {
-    transcriber: Option<Arc<stt::Transcriber>>,
     settings: Arc<Mutex<stt::Settings>>,
     active: Option<Active>,
-    transcribing: Arc<AtomicBool>,
+    jobs: Option<mpsc::Sender<Job>>,
+    pending: Arc<AtomicUsize>, // jobs queued or running
+    session: u64,              // id of the latest recording
+    live: Arc<AtomicU64>,      // session whose partials may still be reported (0 = none)
 }
 
 fn main() {
@@ -112,10 +134,12 @@ fn main() {
     }
 
     let mut state = State {
-        transcriber: None,
         settings: Arc::new(Mutex::new(stt::Settings { language: "ru".into(), prompt: String::new() })),
         active: None,
-        transcribing: Arc::new(AtomicBool::new(false)),
+        jobs: None,
+        pending: Arc::new(AtomicUsize::new(0)),
+        session: 0,
+        live: Arc::new(AtomicU64::new(0)),
     };
 
     emit(None, json!({ "event": "ready", "version": env!("CARGO_PKG_VERSION") }));
@@ -127,11 +151,14 @@ fn main() {
                     return;
                 }
             }
-            Ok(Msg::Vad(vad::VadEvent::SpeechEnd)) => {
-                if state.active.as_ref().is_some_and(|a| a.vad) {
-                    emit(None, json!({ "event": "speech_end" }));
+            Ok(Msg::Vad(vad::VadEvent::SpeechEnd)) => match state.active.as_ref() {
+                Some(a) if a.stream => {
+                    let audio = a.recorder.drain();
+                    submit(&state, audio, Kind::Partial);
                 }
-            }
+                Some(a) if a.vad => emit(None, json!({ "event": "speech_end" })),
+                _ => {}
+            },
             Ok(Msg::Eof) => return,
             Err(RecvTimeoutError::Timeout) => tick(&mut state),
             Err(RecvTimeoutError::Disconnected) => return,
@@ -173,7 +200,11 @@ fn handle(state: &mut State, req: Request, vad_tx: &mpsc::Sender<vad::VadEvent>)
             let started = Instant::now();
             match stt::Transcriber::load(model) {
                 Ok(t) => {
-                    state.transcriber = Some(Arc::new(t));
+                    let transcriber = Arc::new(t);
+                    let (jobs_tx, jobs_rx) = mpsc::channel::<Job>();
+                    let (settings, pending, live) = (state.settings.clone(), state.pending.clone(), state.live.clone());
+                    std::thread::spawn(move || worker(jobs_rx, transcriber, settings, pending, live));
+                    state.jobs = Some(jobs_tx); // dropping the old sender ends the old worker
                     emit(id, json!({ "event": "loaded", "ms": started.elapsed().as_millis() as u64 }));
                 }
                 Err(e) => error(id, e),
@@ -199,71 +230,120 @@ fn handle(state: &mut State, req: Request, vad_tx: &mpsc::Sender<vad::VadEvent>)
                 emit(id, json!({ "event": "recording" }));
                 return true;
             }
-            if state.transcribing.load(Ordering::SeqCst) {
+            if state.pending.load(Ordering::SeqCst) > 0 {
                 error(id, "still transcribing the previous phrase");
                 return true;
             }
-            let use_vad = req.vad.unwrap_or(false);
-            let silence = use_vad.then(|| req.silence_ms.unwrap_or(1200));
-            match audio::Recorder::start(req.mic.as_deref(), silence.map(vad::Vad::new), vad_tx.clone()) {
+            let stream = req.stream.unwrap_or(false);
+            let use_vad = req.vad.unwrap_or(false) && !stream;
+            let detector = if stream {
+                Some(vad::Vad::phrases(req.phrase_ms.unwrap_or(DEFAULT_PHRASE_MS)))
+            } else {
+                use_vad.then(|| vad::Vad::new(req.silence_ms.unwrap_or(1200)))
+            };
+            match audio::Recorder::start(req.mic.as_deref(), detector, vad_tx.clone()) {
                 Ok(recorder) => {
-                    state.active = Some(Active { recorder, started: Instant::now(), vad: use_vad, announced_no_speech: false });
+                    state.session += 1;
+                    state.live.store(state.session, Ordering::SeqCst);
+                    state.active = Some(Active { recorder, started: Instant::now(), vad: use_vad, stream, announced_no_speech: false });
                     emit(id, json!({ "event": "recording" }));
                 }
                 Err(e) => error(id, e),
             }
         }
         "stop" => {
-            let Some(active) = state.active.take() else {
-                emit(id, json!({ "event": "transcript", "text": "", "ms": 0, "audio_ms": 0 }));
-                return true;
-            };
-            let audio = active.recorder.finish();
-            let audio_ms = audio.len() as u64 * 1000 / vad::SAMPLE_RATE as u64;
-            if audio_ms < MIN_AUDIO_MS {
-                emit(id, json!({ "event": "transcript", "text": "", "ms": 0, "audio_ms": audio_ms }));
-                return true;
-            }
-            let Some(transcriber) = state.transcriber.clone() else {
+            if state.jobs.is_none() {
                 error(id, "model is not loaded (send `load` first)");
                 return true;
+            }
+            let Some(active) = state.active.take() else {
+                submit(state, Vec::new(), Kind::Final { id });
+                return true;
             };
-            let settings = state.settings.clone();
-            let busy = state.transcribing.clone();
-            busy.store(true, Ordering::SeqCst);
-            std::thread::spawn(move || {
-                let started = Instant::now();
-                let snapshot = settings
-                    .lock()
-                    .map(|s| stt::Settings { language: s.language.clone(), prompt: s.prompt.clone() })
-                    .unwrap_or(stt::Settings { language: "ru".into(), prompt: String::new() });
-                let result = transcriber.transcribe(&audio, &snapshot);
-                busy.store(false, Ordering::SeqCst);
-                match result {
-                    Ok(text) => emit(
-                        id,
-                        json!({ "event": "transcript", "text": text, "ms": started.elapsed().as_millis() as u64, "audio_ms": audio_ms }),
-                    ),
-                    Err(e) => error(id, e),
-                }
-            });
+            // In stream mode the recorder re-arms after each pause, so this says whether the tail has speech.
+            let tail_has_speech = !active.stream || active.recorder.heard_speech();
+            let mut audio = active.recorder.finish();
+            let audio_ms = audio.len() as u64 * 1000 / vad::SAMPLE_RATE as u64;
+            if audio_ms < MIN_AUDIO_MS || !tail_has_speech {
+                audio.clear();
+            }
+            submit(state, audio, Kind::Final { id });
         }
         "cancel" => {
             state.active = None;
+            state.live.store(0, Ordering::SeqCst); // queued partials of this recording are dropped
             emit(id, json!({ "event": "cancelled" }));
         }
         "status" => {
             let phase = if state.active.is_some() {
                 "recording"
-            } else if state.transcribing.load(Ordering::SeqCst) {
+            } else if state.pending.load(Ordering::SeqCst) > 0 {
                 "transcribing"
             } else {
                 "idle"
             };
-            emit(id, json!({ "event": "status", "phase": phase, "model_loaded": state.transcriber.is_some() }));
+            emit(id, json!({ "event": "status", "phase": phase, "model_loaded": state.jobs.is_some() }));
         }
         "quit" => return false,
         other => error(id, format!("unknown command: {other}")),
     }
     true
+}
+
+/// Queue audio for the worker. Empty audio is allowed: the worker answers it without running whisper,
+/// which keeps replies in order behind earlier partials.
+fn submit(state: &State, audio: Vec<f32>, kind: Kind) {
+    let Some(jobs) = state.jobs.as_ref() else { return };
+    state.pending.fetch_add(1, Ordering::SeqCst);
+    if jobs.send(Job { audio, session: state.session, kind }).is_err() {
+        state.pending.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+fn worker(
+    jobs: mpsc::Receiver<Job>,
+    transcriber: Arc<stt::Transcriber>,
+    settings: Arc<Mutex<stt::Settings>>,
+    pending: Arc<AtomicUsize>,
+    live: Arc<AtomicU64>,
+) {
+    let mut session = 0;
+    let mut context = String::new(); // what was already said in this recording
+    while let Ok(job) = jobs.recv() {
+        if job.session != session {
+            session = job.session;
+            context.clear();
+        }
+        let partial = matches!(job.kind, Kind::Partial);
+        let stale = |live: &AtomicU64| partial && live.load(Ordering::SeqCst) != job.session;
+        let audio_ms = job.audio.len() as u64 * 1000 / vad::SAMPLE_RATE as u64;
+        let started = Instant::now();
+        let result = if job.audio.is_empty() || stale(&live) {
+            Ok(String::new())
+        } else {
+            let (language, prompt) = settings
+                .lock()
+                .map(|s| (s.language.clone(), s.prompt.clone()))
+                .unwrap_or(("ru".into(), String::new()));
+            let hint: String = context.chars().rev().take(CONTEXT_CHARS).collect::<Vec<_>>().into_iter().rev().collect();
+            let prompt = format!("{prompt} {hint}").trim().to_string();
+            transcriber.transcribe(&job.audio, &stt::Settings { language, prompt })
+        };
+        match (job.kind, result) {
+            (Kind::Partial, Ok(text)) => {
+                if !text.is_empty() && !stale(&live) {
+                    context.push(' ');
+                    context.push_str(&text);
+                    emit(None, json!({ "event": "partial", "text": text }));
+                }
+            }
+            (Kind::Partial, Err(e)) => error(None, e),
+            (Kind::Final { id }, Ok(text)) => emit(
+                id,
+                json!({ "event": "transcript", "text": text, "ms": started.elapsed().as_millis() as u64, "audio_ms": audio_ms }),
+            ),
+            (Kind::Final { id }, Err(e)) => error(id, e),
+        }
+        pending.fetch_sub(1, Ordering::SeqCst);
+    }
 }
