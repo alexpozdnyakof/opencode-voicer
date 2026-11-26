@@ -205,7 +205,7 @@ fn handle(state: &mut State, req: Request, vad_tx: &mpsc::Sender<vad::VadEvent>)
             }
             let use_vad = req.vad.unwrap_or(false);
             let silence = use_vad.then(|| req.silence_ms.unwrap_or(1200));
-            match audio::Recorder::start(req.mic.as_deref(), silence, vad_tx.clone()) {
+            match audio::Recorder::start(req.mic.as_deref(), silence.map(vad::Vad::new), vad_tx.clone()) {
                 Ok(recorder) => {
                     state.active = Some(Active { recorder, started: Instant::now(), vad: use_vad, announced_no_speech: false });
                     emit(id, json!({ "event": "recording" }));

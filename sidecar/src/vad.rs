@@ -21,11 +21,22 @@ pub struct Vad {
     quiet: u32,
     heard: bool,
     done: bool,
+    rearm: bool,
 }
 
 impl Vad {
-    /// `silence_ms` of quiet after speech ends the phrase.
+    /// `silence_ms` of quiet after speech ends the phrase, and the detector stops for good.
     pub fn new(silence_ms: u32) -> Self {
+        Self::with_rearm(silence_ms, false)
+    }
+
+    /// Like `new`, but after each phrase the detector starts over, so a long dictation yields one
+    /// `SpeechEnd` per pause. `heard_speech` then describes the phrase in progress.
+    pub fn phrases(silence_ms: u32) -> Self {
+        Self::with_rearm(silence_ms, true)
+    }
+
+    fn with_rearm(silence_ms: u32, rearm: bool) -> Self {
         Self {
             silence_frames: (silence_ms / 20).max(1),
             pending: Vec::with_capacity(FRAME * 2),
@@ -35,6 +46,7 @@ impl Vad {
             quiet: 0,
             heard: false,
             done: false,
+            rearm,
         }
     }
 
@@ -83,7 +95,13 @@ impl Vad {
             if self.heard {
                 self.quiet += 1;
                 if self.quiet >= self.silence_frames {
-                    self.done = true;
+                    if self.rearm {
+                        self.heard = false;
+                        self.loud = 0;
+                        self.quiet = 0;
+                    } else {
+                        self.done = true;
+                    }
                     return Some(VadEvent::SpeechEnd);
                 }
             }
@@ -140,5 +158,31 @@ mod tests {
             }
         }
         assert_eq!(got, Some(VadEvent::SpeechEnd));
+    }
+
+    #[test]
+    fn phrases_ends_every_pause_and_forgets_the_last_phrase() {
+        let mut vad = Vad::phrases(600);
+        let mut ends = 0;
+        for chunk in [tone(400, 0.001), tone(800, 0.3), tone(900, 0.001), tone(800, 0.3), tone(900, 0.001)] {
+            for piece in chunk.chunks(160) {
+                if vad.push(piece).is_some() {
+                    ends += 1;
+                }
+            }
+        }
+        assert_eq!(ends, 2);
+        assert!(!vad.heard_speech(), "nothing is being said after the last pause");
+    }
+
+    #[test]
+    fn phrases_tracks_speech_in_progress() {
+        let mut vad = Vad::phrases(600);
+        for chunk in [tone(400, 0.001), tone(800, 0.3), tone(900, 0.001), tone(500, 0.3)] {
+            for piece in chunk.chunks(160) {
+                vad.push(piece);
+            }
+        }
+        assert!(vad.heard_speech());
     }
 }

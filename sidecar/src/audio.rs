@@ -31,11 +31,7 @@ pub struct Recorder {
 }
 
 impl Recorder {
-    pub fn start(
-        mic: Option<&str>,
-        vad_silence_ms: Option<u32>,
-        on_vad: Sender<VadEvent>,
-    ) -> Result<Self, String> {
+    pub fn start(mic: Option<&str>, vad: Option<Vad>, on_vad: Sender<VadEvent>) -> Result<Self, String> {
         let host = cpal::default_host();
         let device = match mic.filter(|m| !m.is_empty() && *m != "default") {
             Some(wanted) => host
@@ -56,7 +52,7 @@ impl Recorder {
         let pipeline = Pipeline {
             channels: config.channels as usize,
             resampler: Resampler::new(config.sample_rate.0),
-            vad: vad_silence_ms.map(Vad::new),
+            vad,
             samples: samples.clone(),
             heard_speech: heard_speech.clone(),
             on_vad,
@@ -77,7 +73,13 @@ impl Recorder {
         *self.heard_speech.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Stop capturing and return everything recorded as 16 kHz mono.
+    /// Take what has been recorded so far (16 kHz mono) and keep recording.
+    pub fn drain(&self) -> Vec<f32> {
+        let mut guard = self.samples.lock().unwrap_or_else(|e| e.into_inner());
+        std::mem::take(&mut *guard)
+    }
+
+    /// Stop capturing and return everything not yet drained as 16 kHz mono.
     pub fn finish(self) -> Vec<f32> {
         drop(self.stream);
         let mut guard = self.samples.lock().unwrap_or_else(|e| e.into_inner());
@@ -109,10 +111,8 @@ impl Pipeline {
         }
         if let Some(vad) = self.vad.as_mut() {
             let event = vad.push(&out);
-            if vad.heard_speech() {
-                if let Ok(mut flag) = self.heard_speech.lock() {
-                    *flag = true;
-                }
+            if let Ok(mut flag) = self.heard_speech.lock() {
+                *flag = vad.heard_speech();
             }
             if let Some(event) = event {
                 let _ = self.on_vad.send(event);
