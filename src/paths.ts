@@ -22,14 +22,15 @@ export const engineDir = () => path.join(cacheDir, "engine", pkg.version, platfo
 export function sidecarBinary(): string | null {
   const candidates = [
     process.env.OPENCODE_VOICER_SIDECAR,
-    path.join(engineDir(), binaryName),
-    // development builds
+    // development builds first: in a checkout they are newer than any released engine in the cache,
+    // and published packages do not ship `sidecar/`, so users never hit this
     ...(process.env.OPENCODE_VOICER_IGNORE_DEV_BUILDS
       ? []
       : [
           path.join(root, "sidecar", "target", "release", binaryName),
           path.join(root, "sidecar", "target", "debug", binaryName),
         ]),
+    path.join(engineDir(), binaryName),
   ]
   return candidates.find((c): c is string => !!c && existsSync(c)) ?? null
 }
