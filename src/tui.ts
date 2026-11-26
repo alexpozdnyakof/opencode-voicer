@@ -216,9 +216,35 @@ export default Plugin.define({
       /* fall back to auto-repeat gap detection */
     }
 
+    // After Esc the user may still be holding space: swallow its repeats so they do not start a new recording.
+    let swallowing = false
+
+    async function abort() {
+      held = false
+      if (watcher) clearInterval(watcher)
+      watcher = null
+      swallowing = true
+      lastEvent = Date.now()
+      await cancel()
+      toast("cancelled", "info")
+    }
+
     const keys = renderer.keyInput
     keys?.on("keypress", (key: any) => {
+      if (key.name === "escape" && (phase === "recording" || held)) {
+        key.preventDefault?.() // Esc stops the recording only, it must not also interrupt the session
+        void abort()
+        return
+      }
       if (key.name !== "space" || key.ctrl || key.meta || key.shift || key.option) return
+      if (swallowing) {
+        if (Date.now() - lastEvent <= REPEAT_GAP_MS) {
+          key.preventDefault?.()
+          lastEvent = Date.now()
+          return
+        }
+        swallowing = false // a new press after a pause
+      }
       if (held) {
         key.preventDefault?.()
         lastEvent = Date.now()
@@ -229,7 +255,9 @@ export default Plugin.define({
       startHold()
     })
     keys?.on("keyrelease", (key: any) => {
-      if (key.name === "space") endHold()
+      if (key.name !== "space") return
+      swallowing = false
+      endHold()
     })
 
     context.keymap.layer(() => ({

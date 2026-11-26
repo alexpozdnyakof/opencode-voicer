@@ -6,6 +6,7 @@ microphone, detects when you stop talking and transcribes with whisper.cpp.
 - **Hold space** (after `/voice`) in an empty prompt: push-to-talk. Needs a terminal that reports key release
   (Ghostty, kitty, WezTerm, iTerm2…); elsewhere it falls back to detecting the end of key auto-repeat.
 - **`ctrl+g`** (`/voicer`): press once, speak, it stops when you pause. Press again to stop early.
+- **`Esc`** while recording cancels it and inserts nothing.
 - Text is inserted into the prompt as a draft; nothing is sent unless `submit: true`.
 
 > Status: early. Dictation is verified by hand only on opencode 2.3.2 + macOS (Apple Silicon).
