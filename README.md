@@ -6,7 +6,8 @@ microphone, detects when you stop talking and transcribes with whisper.cpp.
 - **Hold space** (after `/voice`) in an empty prompt: push-to-talk. Needs a terminal that reports key release
   (Ghostty, kitty, WezTerm, iTerm2…); elsewhere it falls back to detecting the end of key auto-repeat.
 - **`ctrl+g`** (`/voicer`): press once, speak, it stops when you pause. Press again to stop early.
-- **`Esc`** while recording cancels it and inserts nothing.
+- In hold mode the text appears phrase by phrase, each time you pause, while you are still holding space.
+- **`Esc`** while recording cancels it and takes back what this dictation inserted (only if the prompt still holds exactly that; anything you edited stays).
 - Text is inserted into the prompt as a draft; nothing is sent unless `submit: true`.
 
 > Status: early. Dictation is verified by hand only on opencode 2.3.2 + macOS (Apple Silicon).
@@ -42,6 +43,7 @@ string form, which has no options):
 | `prompt` | empty | vocabulary hint for whisper, e.g. `OpenCode, TypeScript, sidebar` |
 | `mic` | system default | input device name |
 | `silenceMs` | `1200` | pause that ends a phrase in `ctrl+g` mode |
+| `phraseMs` | `600` | pause that ends a phrase in hold-space mode |
 | `submit` | `false` | send the prompt right after inserting the text |
 | `bind` | `ctrl+g` | key for toggle mode |
 | `voiceMode` | `false` | default for hold-space dictation on a fresh install; the last `/voice` choice overrides it |

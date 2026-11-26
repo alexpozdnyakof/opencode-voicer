@@ -5,7 +5,8 @@ import { Sidecar } from "./sidecar"
 import { loadState, saveState } from "./state"
 
 // Plugin options (all optional): language ("ru" | "en" | "auto"), prompt (vocabulary hint for whisper),
-// model (id from src/models.ts, default "small"), mic, silenceMs, submit, bind, voiceMode (default for
+// model (id from src/models.ts, default "small"), mic, silenceMs, phraseMs (pause that ends a phrase in
+// hold mode, default 600), submit, bind, voiceMode (default for
 // hold-space dictation; /voice overrides it and the choice is remembered in the cache dir).
 // The sidecar and the model are downloaded on first use.
 //
@@ -32,7 +33,13 @@ const clean = (text: string) => (JUNK.some((re) => re.test(text.trim())) ? "" : 
 
 // OpenCode v2 has no `client.tui`. The prompt is the focused OpenTUI textarea, so we insert into it directly.
 // Verified on opencode 2.3.2; if the prompt is not focused (a dialog is open) we refuse instead of typing blindly.
-type PromptInput = { insertText(text: string): void; submit?: () => void; plainText?: string }
+type PromptInput = {
+  insertText(text: string): void
+  submit?: () => void
+  plainText?: string
+  clear?: () => void
+  setText?: (text: string) => void
+}
 
 function focusedPrompt(renderer: any): PromptInput | null {
   const focused = renderer?.currentFocusedRenderable
@@ -48,12 +55,15 @@ export default Plugin.define({
     const renderer = context.renderer as any
     const submit = opts.submit === true
     const silenceMs = Number(opts.silenceMs ?? 1200)
+    const phraseMs = Number(opts.phraseMs ?? 600)
 
     let sidecar: Sidecar | null = null
     let ready: Promise<Sidecar> | null = null
     let phase: Phase = "idle"
     let autoStop = false // toggle mode: the sidecar's VAD may end the recording
     // The last /voice choice wins; the voiceMode option is only the default for a fresh install.
+    let streaming = false // hold mode: finished phrases arrive while the key is still down
+    let inserted = "" // what this dictation has put into the prompt so far
     let voiceMode = loadState().voiceMode ?? opts.voiceMode === true
 
     const toast = (message: string, variant: "info" | "success" | "error" | "warning" = "info") =>
@@ -76,7 +86,8 @@ export default Plugin.define({
         const client = new Sidecar(binary)
         await client.start()
         client.onEvent((e) => {
-          if (e.event === "speech_end" && phase === "recording" && autoStop) void finish()
+          if (e.event === "partial" && streaming && phase !== "idle") put(clean(String(e.text ?? "")))
+          else if (e.event === "speech_end" && phase === "recording" && autoStop) void finish()
           else if (e.event === "no_speech" && phase === "recording" && autoStop) {
             void cancel()
             toast("nothing heard", "warning")
@@ -109,7 +120,7 @@ export default Plugin.define({
     if (voiceMode) prepare() // opted in: warm the engine now so the first hold-space is not lost
 
     // ---------- recording ----------
-    async function begin(vad: boolean): Promise<boolean> {
+    async function begin(vad: boolean, stream = false): Promise<boolean> {
       if (phase !== "idle") return false
       if (!sidecar) {
         prepare()
@@ -117,11 +128,14 @@ export default Plugin.define({
       }
       phase = "recording" // claim it synchronously so a second key event cannot start another recording
       autoStop = vad
+      streaming = stream
+      inserted = ""
       try {
-        await sidecar.request("start", { vad, silence_ms: silenceMs, mic: opts.mic ?? "" })
+        await sidecar.request("start", { vad, stream, phrase_ms: phraseMs, silence_ms: silenceMs, mic: opts.mic ?? "" })
         return true
       } catch (err) {
         phase = "idle"
+        streaming = false
         toast(err instanceof Error ? err.message : String(err), "error")
         return false
       }
@@ -133,29 +147,54 @@ export default Plugin.define({
       try {
         const result = await sidecar.request("stop")
         const text = clean(String(result.text ?? ""))
-        if (!text) return void toast("nothing heard", "warning")
-        insert(text)
+        if (text && !put(text)) return
+        if (!inserted) return void toast("nothing heard", "warning")
+        if (submit) focusedPrompt(renderer)?.submit?.()
+        toast("inserted", "success")
       } catch (err) {
         toast(err instanceof Error ? err.message : String(err), "error")
       } finally {
         phase = "idle"
+        streaming = false
+        inserted = ""
       }
     }
 
     async function cancel(): Promise<void> {
       if (phase !== "recording") return
       phase = "idle"
+      streaming = false
+      rollback()
       try {
         await sidecar?.request("cancel")
       } catch {}
     }
 
-    function insert(text: string) {
+    // Take back what this dictation inserted, but only if the prompt still holds exactly that:
+    // anything the user typed or edited meanwhile is theirs and stays.
+    function rollback() {
+      const text = inserted
+      inserted = ""
+      if (!text) return
       const input = focusedPrompt(renderer)
-      if (!input) return toast(`The prompt is not focused. Text: ${text}`, "warning")
-      input.insertText(text)
-      if (submit) input.submit?.()
-      toast("inserted", "success")
+      if (input && input.plainText === text && (input.clear || input.setText)) {
+        if (input.clear) input.clear()
+        else input.setText?.("")
+      } else toast("cancelled; the text already inserted was left in the prompt", "warning")
+    }
+
+    // Phrases of one dictation are joined with a space. Returns false when nothing could be inserted.
+    function put(text: string): boolean {
+      if (!text) return true
+      const input = focusedPrompt(renderer)
+      if (!input) {
+        toast(`The prompt is not focused. Text: ${text}`, "warning")
+        return false
+      }
+      const piece = inserted ? ` ${text}` : text
+      input.insertText(piece)
+      inserted += piece
+      return true
     }
 
     // ---------- toggle mode (ctrl+g, /voicer): one press, stops on its own ----------
@@ -183,7 +222,7 @@ export default Plugin.define({
       held = true
       shown = false
       heldAt = lastEvent = Date.now()
-      started = begin(false)
+      started = begin(false, true)
       watcher = setInterval(() => {
         const now = Date.now()
         const quietFor = now - lastEvent
