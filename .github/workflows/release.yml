@@ -33,7 +33,7 @@ jobs:
       matrix:
         include:
           # key = `${process.platform}-${process.arch}` of the machines that download the asset
-          - { os: macos-14, key: darwin-arm64, features: "--features metal" }
+          - { os: macos-latest, key: darwin-arm64, features: "--features metal" }
           - { os: macos-15-intel, key: darwin-x64, features: "--features metal" }
           - { os: ubuntu-24.04, key: linux-x64, features: "" }
           - { os: ubuntu-24.04-arm, key: linux-arm64, features: "" }
