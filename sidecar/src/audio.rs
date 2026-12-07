@@ -1,10 +1,8 @@
-//! Microphone capture: any device format -> mono 16 kHz f32, with optional end-of-phrase detection.
+//! Microphone capture: any device format -> mono 16 kHz f32 chunks.
 
-use crate::vad::{Vad, VadEvent, SAMPLE_RATE};
+use crate::stt::SAMPLE_RATE;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, Sample, SampleFormat, SizedSample};
-use std::sync::mpsc::Sender;
-use std::sync::{Arc, Mutex};
 
 pub struct Mic {
     pub id: String,
@@ -23,15 +21,13 @@ pub fn list_mics() -> Vec<Mic> {
         .unwrap_or_default()
 }
 
-/// A live recording. Dropping it (or calling `finish`) stops the stream.
+/// A live recording: sends 16 kHz mono chunks until dropped.
 pub struct Recorder {
-    stream: cpal::Stream,
-    samples: Arc<Mutex<Vec<f32>>>,
-    heard_speech: Arc<Mutex<bool>>,
+    _stream: cpal::Stream,
 }
 
 impl Recorder {
-    pub fn start(mic: Option<&str>, vad: Option<Vad>, on_vad: Sender<VadEvent>) -> Result<Self, String> {
+    pub fn start(mic: Option<&str>, on_chunk: impl FnMut(Vec<f32>) + Send + 'static) -> Result<Self, String> {
         let host = cpal::default_host();
         let device = match mic.filter(|m| !m.is_empty() && *m != "default") {
             Some(wanted) => host
@@ -47,16 +43,7 @@ impl Recorder {
         let format = supported.sample_format();
         let config: cpal::StreamConfig = supported.into();
 
-        let samples = Arc::new(Mutex::new(Vec::<f32>::with_capacity(SAMPLE_RATE as usize * 20)));
-        let heard_speech = Arc::new(Mutex::new(false));
-        let pipeline = Pipeline {
-            channels: config.channels as usize,
-            resampler: Resampler::new(config.sample_rate.0),
-            vad,
-            samples: samples.clone(),
-            heard_speech: heard_speech.clone(),
-            on_vad,
-        };
+        let pipeline = Pipeline { channels: config.channels as usize, resampler: Resampler::new(config.sample_rate.0), on_chunk: Box::new(on_chunk) };
 
         let stream = match format {
             SampleFormat::F32 => build::<f32>(&device, &config, pipeline),
@@ -66,34 +53,14 @@ impl Recorder {
             other => Err(format!("unsupported microphone sample format {other:?}")),
         }?;
         stream.play().map_err(|e| e.to_string())?;
-        Ok(Self { stream, samples, heard_speech })
-    }
-
-    pub fn heard_speech(&self) -> bool {
-        *self.heard_speech.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
-    /// Take what has been recorded so far (16 kHz mono) and keep recording.
-    pub fn drain(&self) -> Vec<f32> {
-        let mut guard = self.samples.lock().unwrap_or_else(|e| e.into_inner());
-        std::mem::take(&mut *guard)
-    }
-
-    /// Stop capturing and return everything not yet drained as 16 kHz mono.
-    pub fn finish(self) -> Vec<f32> {
-        drop(self.stream);
-        let mut guard = self.samples.lock().unwrap_or_else(|e| e.into_inner());
-        std::mem::take(&mut *guard)
+        Ok(Self { _stream: stream })
     }
 }
 
 struct Pipeline {
     channels: usize,
     resampler: Resampler,
-    vad: Option<Vad>,
-    samples: Arc<Mutex<Vec<f32>>>,
-    heard_speech: Arc<Mutex<bool>>,
-    on_vad: Sender<VadEvent>,
+    on_chunk: Box<dyn FnMut(Vec<f32>) + Send>,
 }
 
 impl Pipeline {
@@ -106,20 +73,8 @@ impl Pipeline {
             .map(|frame| frame.iter().map(|s| f32::from_sample(*s)).sum::<f32>() / frame.len() as f32)
             .collect();
         let out = self.resampler.process(&mono);
-        if out.is_empty() {
-            return;
-        }
-        if let Some(vad) = self.vad.as_mut() {
-            let event = vad.push(&out);
-            if let Ok(mut flag) = self.heard_speech.lock() {
-                *flag = vad.heard_speech();
-            }
-            if let Some(event) = event {
-                let _ = self.on_vad.send(event);
-            }
-        }
-        if let Ok(mut buf) = self.samples.lock() {
-            buf.extend_from_slice(&out);
+        if !out.is_empty() {
+            (self.on_chunk)(out);
         }
     }
 }

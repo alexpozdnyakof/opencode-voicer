@@ -2,22 +2,14 @@
 name = "opencode-voicer-sidecar"
 version = "0.1.1"
 edition = "2021"
-description = "Local mic capture + VAD + whisper.cpp for opencode-voicer, driven over stdin/stdout JSON lines"
-license = "MIT"
+description = "Local mic capture and speech recognition (tinyasr) for opencode-voicer, driven over stdin/stdout JSON lines"
+license = "GPL-3.0-or-later"
 
 [dependencies]
 cpal = "0.15"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-whisper-rs = { version = "0.16", optional = true }
-
-[features]
-default = ["stt"]
-stt = ["dep:whisper-rs"]
-# GPU backends (build with e.g. `--features metal` on macOS, `--features vulkan` or `cuda` on Linux)
-metal = ["stt", "whisper-rs/metal"]
-vulkan = ["stt", "whisper-rs/vulkan"]
-cuda = ["stt", "whisper-rs/cuda"]
+tinyasr = { path = "vendor/tinyasr" }
 
 [profile.release]
 lto = true
