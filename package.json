@@ -5,7 +5,7 @@
     "type": "git",
     "url": "git+https://github.com/alexpozdnyakof/opencode-voicer.git"
   },
-  "description": "Local voice input for the OpenCode v2 TUI: hold space to dictate, powered by a Rust whisper.cpp sidecar.",
+  "description": "Local voice input for the OpenCode v2 TUI: hold space to dictate, powered by a local Rust sidecar with the tinyasr speech model.",
   "type": "module",
   "license": "MIT",
   "exports": {

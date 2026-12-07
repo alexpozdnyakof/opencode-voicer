@@ -33,10 +33,10 @@ jobs:
       matrix:
         include:
           # key = `${process.platform}-${process.arch}` of the machines that download the asset
-          - { os: macos-latest, key: darwin-arm64, features: "--features metal" }
-          - { os: macos-15-intel, key: darwin-x64, features: "--features metal" }
-          - { os: ubuntu-24.04, key: linux-x64, features: "" }
-          - { os: ubuntu-24.04-arm, key: linux-arm64, features: "" }
+          - { os: macos-latest, key: darwin-arm64 }
+          - { os: macos-15-intel, key: darwin-x64 }
+          - { os: ubuntu-24.04, key: linux-x64 }
+          - { os: ubuntu-24.04-arm, key: linux-arm64 }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -50,10 +50,10 @@ jobs:
           key: ${{ matrix.key }}
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y cmake libasound2-dev pkg-config
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config
       - name: Build the sidecar
         working-directory: sidecar
-        run: cargo build --release ${{ matrix.features }}
+        run: cargo build --release
       - name: Package
         run: node scripts/package-sidecar.mjs sidecar/target/release/opencode-voicer-sidecar dist ${{ matrix.key }}
       - uses: actions/upload-artifact@v4
