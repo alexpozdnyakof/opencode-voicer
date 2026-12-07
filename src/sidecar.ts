@@ -25,7 +25,7 @@ export class Sidecar {
   start(): Promise<void> {
     if (this.running) return Promise.resolve()
     return new Promise((resolve, reject) => {
-      const child = spawn(this.binary, [], { stdio: ["pipe", "pipe", "ignore"] }) // whisper logs a lot to stderr
+      const child = spawn(this.binary, [], { stdio: ["pipe", "pipe", "ignore"] })
       this.child = child
       let ready = false
       const timer = setTimeout(() => reject(new Error("sidecar did not respond within 10 s")), 10_000)

@@ -1,9 +1,11 @@
 import { spawn } from "node:child_process"
-import { chmodSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync } from "node:fs"
+import { chmodSync, createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync, renameSync, rmSync } from "node:fs"
 import path from "node:path"
+import { pipeline } from "node:stream/promises"
+import { createGunzip } from "node:zlib"
 import { download } from "./download"
-import { modelUrl, type ModelInfo } from "./models"
-import { cacheDir, engineDir, githubRepo, modelFile, pkg, platformKey, sidecarBinary } from "./paths"
+import { ASR, MODEL_DIR, modelUrl, VAD } from "./models"
+import { cacheDir, engineDir, githubRepo, pkg, platformKey, sidecarBinary } from "./paths"
 
 export type Progress = (what: string, fraction: number) => void
 
@@ -71,16 +73,28 @@ export async function ensureSidecar(onProgress?: Progress): Promise<string> {
   return binary
 }
 
-/** Returns the path of the model file, downloading and verifying it first if it is not on disk. */
-export async function ensureModel(model: ModelInfo, onProgress?: Progress): Promise<string> {
-  const existing = modelFile(model.file)
-  if (existing) return existing
-  const dest = path.join(cacheDir, "models", model.file)
-  await download(modelUrl(model), dest, {
-    bytes: model.bytes,
-    sha256: model.sha256,
-    onProgress: (f) => onProgress?.("model", f),
-  })
-  if (!existsSync(dest)) throw new Error(`model ${model.file} is missing after download`)
-  return dest
+async function unpack(gz: string, dest: string): Promise<void> {
+  const part = `${dest}.part`
+  await pipeline(createReadStream(gz), createGunzip(), createWriteStream(part))
+  renameSync(part, dest)
+  rmSync(gz, { force: true })
+}
+
+/** Returns the model files, downloading, verifying and unpacking them first if they are not on disk. */
+export async function ensureModel(onProgress?: Progress): Promise<{ asr: string; vad: string }> {
+  const dir = path.join(cacheDir, "models", MODEL_DIR)
+  const paths: Record<string, string> = {}
+  for (const file of [ASR, VAD]) {
+    const dest = path.join(dir, file.name)
+    paths[file.name] = dest
+    if (existsSync(dest)) continue
+    const gz = `${dest}.gz`
+    await download(modelUrl(file), gz, {
+      bytes: file.bytes,
+      sha256: file.sha256,
+      onProgress: (f) => onProgress?.("model", f),
+    })
+    await unpack(gz, dest)
+  }
+  return { asr: paths[ASR.name]!, vad: paths[VAD.name]! }
 }

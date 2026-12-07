@@ -1,10 +1,11 @@
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
 import { execFileSync } from "node:child_process"
-import { existsSync, mkdtempSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { test } from "node:test"
+import { gzipSync } from "node:zlib"
 import { serve } from "./server"
 
 // paths.ts reads these at import time, so set them before importing the installer.
@@ -68,16 +69,23 @@ test("reports a missing platform build clearly", async () => {
   }
 })
 
-test("downloads a model into the cache and reuses it", async () => {
+test("downloads the model, unpacks it and reuses it", async () => {
   const { ensureModel } = await import("../src/install")
-  const body = Buffer.from("fake model weights")
-  const model = { id: "t", file: "ggml-test.bin", bytes: body.length, sha256: createHash("sha256").update(body).digest("hex"), label: "t" }
-  const srv = await serve({ "/ggml-test.bin": body })
+  const models = await import("../src/models")
+  const sha = (b: Buffer) => createHash("sha256").update(b).digest("hex")
+  const asr = gzipSync(Buffer.from("fake recognizer"))
+  const vad = gzipSync(Buffer.from("fake voice detector"))
+  Object.assign(models.ASR, { bytes: asr.length, sha256: sha(asr) })
+  Object.assign(models.VAD, { bytes: vad.length, sha256: sha(vad) })
+  const srv = await serve({ "/en-ru-uk.tzf.gz": asr, "/silero_vad.onnx.gz": vad })
   process.env.OPENCODE_VOICER_MODEL_BASE = srv.url
   try {
-    const first = await ensureModel(model)
-    assert.ok(first.startsWith(cache))
-    assert.equal(await ensureModel(model), first)
+    const first = await ensureModel()
+    assert.ok(first.asr.startsWith(cache))
+    assert.equal(readFileSync(first.asr, "utf8"), "fake recognizer")
+    assert.equal(readFileSync(first.vad, "utf8"), "fake voice detector")
+    assert.equal(existsSync(`${first.asr}.gz`), false, "the archive is removed after unpacking")
+    assert.deepEqual(await ensureModel(), first)
   } finally {
     await srv.close()
   }

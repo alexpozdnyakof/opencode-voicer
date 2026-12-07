@@ -35,16 +35,6 @@ export function sidecarBinary(): string | null {
   return candidates.find((c): c is string => !!c && existsSync(c)) ?? null
 }
 
-export function modelFile(name: string): string | null {
-  const candidates = [
-    process.env.OPENCODE_VOICER_MODEL,
-    path.join(cacheDir, "models", name),
-    // models already downloaded by the standalone `voicer` service
-    path.join(homedir(), ".local", "share", "voicer", "models", name),
-  ]
-  return candidates.find((c): c is string => !!c && existsSync(c)) ?? null
-}
-
 /** `owner/name` of the GitHub repository that hosts releases, from package.json. */
 export function githubRepo(): string | null {
   const url = typeof pkg.repository === "string" ? pkg.repository : pkg.repository?.url

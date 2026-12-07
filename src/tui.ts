@@ -1,14 +1,12 @@
 import { Plugin } from "@opencode/plugin/tui"
 import { ensureModel, ensureSidecar } from "./install"
-import { resolveModel } from "./models"
 import { Sidecar } from "./sidecar"
 import { loadState, saveState } from "./state"
 
-// Plugin options (all optional): language ("ru" | "en" | "auto"), prompt (vocabulary hint for whisper),
-// model (id from src/models.ts, default "small"), mic, silenceMs, phraseMs (pause that ends a phrase in
-// hold mode, default 600), submit, bind, voiceMode (default for
-// hold-space dictation; /voice overrides it and the choice is remembered in the cache dir).
-// The sidecar and the model are downloaded on first use.
+// Plugin options (all optional): language ("ru" | "en" | "auto"), mic, silenceMs (quiet that ends a ctrl+g
+// recording, default 1200), submit, bind, voiceMode (default for hold-space dictation; /voice overrides it and
+// the choice is remembered in the cache dir).
+// The sidecar and the model are downloaded on first use; the model is read into memory only while you dictate.
 //
 // Two ways to dictate:
 //   • /voice turns voice mode on; then hold SPACE in an empty prompt (push-to-talk), release to insert.
@@ -17,19 +15,7 @@ const TAP_MS = 300 // released sooner than this = an accidental tap, recording i
 const REPEAT_GRACE_MS = 700 // OS auto-repeat starts ~500 ms after the first press
 const REPEAT_GAP_MS = 350 // no space events for this long = key released (terminals without release events)
 
-// Phrases whisper hallucinates on silence or noise (subtitle credits, "thanks for watching", ...). Russian entries are
-// intentional: the default dictation language is Russian.
-const JUNK = [
-  /субтитры (сделал|создал|делал|подогнал)/i,
-  /dimatorzok/i,
-  /продолжение следует/i,
-  /спасибо за просмотр/i,
-  /thanks for watching/i,
-  /подписывайтесь на канал/i,
-  /редактор субтитров/i,
-  /^\[?(музыка|аплодисменты|смех|тишина|music|applause)\]?\.?$/i,
-]
-const clean = (text: string) => (JUNK.some((re) => re.test(text.trim())) ? "" : text.trim())
+const clean = (text: string) => text.trim()
 
 // OpenCode v2 has no `client.tui`. The prompt is the focused OpenTUI textarea, so we insert into it directly.
 // Verified on opencode 2.3.2; if the prompt is not focused (a dialog is open) we refuse instead of typing blindly.
@@ -55,7 +41,6 @@ export default Plugin.define({
     const renderer = context.renderer as any
     const submit = opts.submit === true
     const silenceMs = Number(opts.silenceMs ?? 1200)
-    const phraseMs = Number(opts.phraseMs ?? 600)
 
     let sidecar: Sidecar | null = null
     let ready: Promise<Sidecar> | null = null
@@ -73,16 +58,15 @@ export default Plugin.define({
     function ensure(): Promise<Sidecar> {
       if (ready) return ready
       ready = (async () => {
-        const info = resolveModel(opts.model ?? process.env.OPENCODE_VOICER_MODEL_ID)
         const reported = new Map<string, number>()
         const progress = (what: string, fraction: number) => {
           const step = Math.floor(fraction * 5) // report every 20%
           if (reported.get(what) === step) return
           reported.set(what, step)
-          toast(`downloading ${what === "engine" ? "the speech engine" : info.file}… ${Math.round(fraction * 100)}%`, "info")
+          toast(`downloading ${what === "engine" ? "the speech engine" : "the speech model"}… ${Math.round(fraction * 100)}%`, "info")
         }
         const binary = await ensureSidecar(progress)
-        const model = await ensureModel(info, progress)
+        const model = await ensureModel(progress)
         const client = new Sidecar(binary)
         await client.start()
         client.onEvent((e) => {
@@ -93,8 +77,7 @@ export default Plugin.define({
             toast("nothing heard", "warning")
           }
         })
-        toast("loading the model…", "info")
-        await client.request("load", { model, language: opts.language ?? "ru", prompt: opts.prompt ?? "" })
+        await client.request("load", { asr_path: model.asr, vad_path: model.vad, language: opts.language ?? "ru" })
         sidecar = client
         return client
       })().catch((err) => {
@@ -131,7 +114,7 @@ export default Plugin.define({
       streaming = stream
       inserted = ""
       try {
-        await sidecar.request("start", { vad, stream, phrase_ms: phraseMs, silence_ms: silenceMs, mic: opts.mic ?? "" })
+        await sidecar.request("start", { vad, stream, silence_ms: silenceMs, mic: opts.mic ?? "" })
         return true
       } catch (err) {
         phase = "idle"
