@@ -1,7 +1,7 @@
 # opencode-voicer
 
 Local voice input for the **OpenCode v2** TUI. Speech never leaves your machine: a small Rust sidecar records the
-microphone and transcribes it with [tinyasr](https://github.com/dkaraush/tinyasr), a small speech model with punctuation (English, Russian, Ukrainian).
+microphone and transcribes it with [tinyasr](https://github.com/dkaraush/tinyasr).
 
 - **Hold space** (after `/voice`) in an empty prompt: push-to-talk. Needs a terminal that reports key release
   (Ghostty, kitty, WezTerm, iTerm2…); elsewhere it falls back to detecting the end of key auto-repeat.
@@ -14,6 +14,19 @@ microphone and transcribes it with [tinyasr](https://github.com/dkaraush/tinyasr
 > The release workflow, the Linux/Intel builds and `opencode plugin add` from npm ran successfully in CI, but the Linux
 > and Intel binaries have not been run by hand.
 
+## Speech model
+
+One small model does all the work: tinyasr's `en-ru-uk` recognizer (about 63M parameters, int4), which writes
+punctuation and capitals itself, plus the Silero voice detector.
+
+- **Languages:** English, Russian, Ukrainian. `language: "auto"` picks between English and Russian.
+- **Size:** 34 MB download, 38 MB on disk, about 46 MB in memory while loaded.
+- **Speed:** loading takes about 0.1 s, so the model is read when you start dictating and dropped after five idle
+  minutes. OpenCode windows you are not dictating in hold no model memory.
+- **Accuracy** (word error rate on FLEURS, from the tinyasr README): Russian 5.5 %, English 7.6 %, Ukrainian 6.1 %.
+- **Limits:** no vocabulary hint, so rare terms (`sidebar`, library names) may come out spelled by ear.
+- **Pinned:** the files come from one commit of the tinyasr repository and are checked by SHA-256 after download.
+
 ## Install
 
 ```bash
@@ -23,7 +36,7 @@ opencode plugin add opencode-voicer
 Restart OpenCode, run `/voice` (the choice is remembered between launches, in `~/.cache/opencode-voicer/state.json`). On first use the plugin downloads, in the background:
 
 1. the prebuilt sidecar for your platform from this repo's GitHub release, verified against `SHA256SUMS`;
-2. the speech model (34 MB download, 38 MB on disk) and a voice detector from the tinyasr repository, resumable and verified by SHA-256.
+2. the speech model described above, resumable and verified by SHA-256.
 
 Both land in `~/.cache/opencode-voicer/`. When it says "voice is ready", hold space.
 
@@ -83,6 +96,14 @@ macOS (arm64, x64) and Linux (x64, arm64), publishes the GitHub release with `SH
 
 The plugin (`src/`) is MIT. The sidecar (`sidecar/`) is GPL-3.0-or-later because it includes tinyasr and uses its
 models, which are GPL-3.0-or-later too. The sidecar runs as a separate process and its source is in this repository.
+
+## Acknowledgments
+
+Thanks to [Dmitriy Kopenkin](https://github.com/kopenkinda/) for the help with the model: his
+[blah](https://github.com/kopenkinda/blah) dictation app showed that tinyasr fits this job.
+
+The speech engine and models are [tinyasr](https://github.com/dkaraush/tinyasr) by dkaraush; voice detection is
+[Silero VAD](https://github.com/snakers4/silero-vad).
 
 ## Sidecar protocol
 
