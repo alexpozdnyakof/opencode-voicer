@@ -4,7 +4,8 @@ import path from "node:path"
 import { pipeline } from "node:stream/promises"
 import { createGunzip } from "node:zlib"
 import { download } from "./download"
-import { ASR, MODEL_DIR, modelUrl, VAD } from "./models"
+import type { Language } from "./languages"
+import { MODEL_DIR, modelUrl, PACKS, VAD } from "./models"
 import { cacheDir, engineDir, githubRepo, pkg, platformKey, sidecarBinary } from "./paths"
 
 export type Progress = (what: string, fraction: number) => void
@@ -80,11 +81,13 @@ async function unpack(gz: string, dest: string): Promise<void> {
   rmSync(gz, { force: true })
 }
 
-/** Returns the model files, downloading, verifying and unpacking them first if they are not on disk. */
-export async function ensureModel(onProgress?: Progress): Promise<{ asr: string; vad: string }> {
+/** Returns the model files for a language, downloading, verifying and unpacking them first if they are not on disk. */
+export async function ensureModel(language: Language, onProgress?: Progress): Promise<{ asr: string; vad: string }> {
+  const asr = PACKS[language.pack]
+  if (!asr) throw new Error(`no model pack for ${language.label}`)
   const dir = path.join(cacheDir, "models", MODEL_DIR)
   const paths: Record<string, string> = {}
-  for (const file of [ASR, VAD]) {
+  for (const file of [asr, VAD]) {
     const dest = path.join(dir, file.name)
     paths[file.name] = dest
     if (existsSync(dest)) continue
@@ -96,5 +99,5 @@ export async function ensureModel(onProgress?: Progress): Promise<{ asr: string;
     })
     await unpack(gz, dest)
   }
-  return { asr: paths[ASR.name]!, vad: paths[VAD.name]! }
+  return { asr: paths[asr.name]!, vad: paths[VAD.name]! }
 }

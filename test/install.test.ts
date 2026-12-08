@@ -75,17 +75,18 @@ test("downloads the model, unpacks it and reuses it", async () => {
   const sha = (b: Buffer) => createHash("sha256").update(b).digest("hex")
   const asr = gzipSync(Buffer.from("fake recognizer"))
   const vad = gzipSync(Buffer.from("fake voice detector"))
-  Object.assign(models.ASR, { bytes: asr.length, sha256: sha(asr) })
+  const french = (await import("../src/languages")).findLanguage("fr")!
+  Object.assign(models.PACKS["fr-de"]!, { bytes: asr.length, sha256: sha(asr) })
   Object.assign(models.VAD, { bytes: vad.length, sha256: sha(vad) })
-  const srv = await serve({ "/en-ru-uk.tzf.gz": asr, "/silero_vad.onnx.gz": vad })
+  const srv = await serve({ "/fr-de.tzf.gz": asr, "/silero_vad.onnx.gz": vad })
   process.env.OPENCODE_VOICER_MODEL_BASE = srv.url
   try {
-    const first = await ensureModel()
+    const first = await ensureModel(french)
     assert.ok(first.asr.startsWith(cache))
     assert.equal(readFileSync(first.asr, "utf8"), "fake recognizer")
     assert.equal(readFileSync(first.vad, "utf8"), "fake voice detector")
     assert.equal(existsSync(`${first.asr}.gz`), false, "the archive is removed after unpacking")
-    assert.deepEqual(await ensureModel(), first)
+    assert.deepEqual(await ensureModel(french), first)
   } finally {
     await srv.close()
   }
