@@ -27,3 +27,10 @@ test("garbage in the file is ignored", () => {
   writeFileSync(f, JSON.stringify({ voiceMode: "yes" }))
   assert.deepEqual(loadState(f), {})
 })
+
+test("saving one field keeps the others", () => {
+  const f = file()
+  saveState({ voiceMode: true }, f)
+  saveState({ language: "fr" }, f)
+  assert.deepEqual(loadState(f), { voiceMode: true, language: "fr" })
+})

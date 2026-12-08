@@ -1,9 +1,10 @@
 import { Plugin } from "@opencode/plugin/tui"
 import { ensureModel, ensureSidecar } from "./install"
 import { Sidecar } from "./sidecar"
+import { pickLanguage } from "./languages"
 import { loadState, saveState } from "./state"
 
-// Plugin options (all optional): language ("ru" | "en" | "auto"), mic, silenceMs (quiet that ends a ctrl+g
+// Plugin options (all optional): language (a code such as "ru", "en", "fr"; default: the system locale), mic, silenceMs (quiet that ends a ctrl+g
 // recording, default 1200), submit, bind, voiceMode (default for hold-space dictation; /voice overrides it and
 // the choice is remembered in the cache dir).
 // The sidecar and the model are downloaded on first use; the model is read into memory only while you dictate.
@@ -50,6 +51,7 @@ export default Plugin.define({
     let streaming = false // hold mode: finished phrases arrive while the key is still down
     let inserted = "" // what this dictation has put into the prompt so far
     let voiceMode = loadState().voiceMode ?? opts.voiceMode === true
+    const language = pickLanguage(loadState().language, opts.language)
 
     const toast = (message: string, variant: "info" | "success" | "error" | "warning" = "info") =>
       context.ui.toast.show({ message, variant })
@@ -66,7 +68,7 @@ export default Plugin.define({
           toast(`downloading ${what === "engine" ? "the speech engine" : "the speech model"}… ${Math.round(fraction * 100)}%`, "info")
         }
         const binary = await ensureSidecar(progress)
-        const model = await ensureModel(progress)
+        const model = await ensureModel(language, progress)
         const client = new Sidecar(binary)
         await client.start()
         client.onEvent((e) => {
@@ -77,7 +79,7 @@ export default Plugin.define({
             toast("nothing heard", "warning")
           }
         })
-        await client.request("load", { asr_path: model.asr, vad_path: model.vad, language: opts.language ?? "ru" })
+        await client.request("load", { asr_path: model.asr, vad_path: model.vad, language: language.model })
         sidecar = client
         return client
       })().catch((err) => {
