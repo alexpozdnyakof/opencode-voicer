@@ -81,6 +81,12 @@ async function unpack(gz: string, dest: string): Promise<void> {
   rmSync(gz, { force: true })
 }
 
+/** Whether the model for a language is already on disk. */
+export function modelInstalled(language: Language): boolean {
+  const pack = PACKS[language.pack]
+  return !!pack && existsSync(path.join(cacheDir, "models", MODEL_DIR, pack.name)) && existsSync(path.join(cacheDir, "models", MODEL_DIR, VAD.name))
+}
+
 /** Returns the model files for a language, downloading, verifying and unpacking them first if they are not on disk. */
 export async function ensureModel(language: Language, onProgress?: Progress): Promise<{ asr: string; vad: string }> {
   const asr = PACKS[language.pack]

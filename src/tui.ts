@@ -1,7 +1,8 @@
 import { Plugin } from "@opencode/plugin/tui"
-import { ensureModel, ensureSidecar } from "./install"
+import { ensureModel, ensureSidecar, modelInstalled } from "./install"
 import { Sidecar } from "./sidecar"
-import { pickLanguage } from "./languages"
+import { PACKS } from "./models"
+import { LANGUAGES, pickLanguage, type Language } from "./languages"
 import { loadState, saveState } from "./state"
 
 // Plugin options (all optional): language (a code such as "ru", "en", "fr"; default: the system locale), mic, silenceMs (quiet that ends a ctrl+g
@@ -51,22 +52,26 @@ export default Plugin.define({
     let streaming = false // hold mode: finished phrases arrive while the key is still down
     let inserted = "" // what this dictation has put into the prompt so far
     let voiceMode = loadState().voiceMode ?? opts.voiceMode === true
-    const language = pickLanguage(loadState().language, opts.language)
+    let language = pickLanguage(loadState().language, opts.language)
 
     const toast = (message: string, variant: "info" | "success" | "error" | "warning" = "info") =>
       context.ui.toast.show({ message, variant })
 
     // ---------- sidecar lifecycle ----------
+    const downloadProgress = () => {
+      const reported = new Map<string, number>()
+      return (what: string, fraction: number) => {
+        const step = Math.floor(fraction * 5) // report every 20%
+        if (reported.get(what) === step) return
+        reported.set(what, step)
+        toast(`downloading ${what === "engine" ? "the speech engine" : "the speech model"}… ${Math.round(fraction * 100)}%`, "info")
+      }
+    }
+
     function ensure(): Promise<Sidecar> {
       if (ready) return ready
       ready = (async () => {
-        const reported = new Map<string, number>()
-        const progress = (what: string, fraction: number) => {
-          const step = Math.floor(fraction * 5) // report every 20%
-          if (reported.get(what) === step) return
-          reported.set(what, step)
-          toast(`downloading ${what === "engine" ? "the speech engine" : "the speech model"}… ${Math.round(fraction * 100)}%`, "info")
-        }
+        const progress = downloadProgress()
         const binary = await ensureSidecar(progress)
         const model = await ensureModel(language, progress)
         const client = new Sidecar(binary)
@@ -90,6 +95,42 @@ export default Plugin.define({
     }
 
     process.once("exit", () => sidecar?.dispose())
+
+    // Switches the dictation language; a different pack is downloaded if needed and loaded lazily by the sidecar.
+    async function chooseLanguage(next: Language) {
+      if (phase !== "idle") return toast("Finish the recording first", "warning")
+      language = next
+      saveState({ language: next.code })
+      if (!sidecar) {
+        toast(`Dictation language: ${next.label}`, "success")
+        if (voiceMode) prepare()
+        return
+      }
+      try {
+        const model = await ensureModel(next, downloadProgress())
+        await sidecar.request("load", { asr_path: model.asr, vad_path: model.vad, language: next.model })
+        toast(`Dictation language: ${next.label}`, "success")
+      } catch (err) {
+        toast(err instanceof Error ? err.message : String(err), "error")
+      }
+    }
+
+    async function pickLanguageDialog() {
+      const options = LANGUAGES.map((l) => ({
+        title: l.label,
+        value: l.code,
+        description: l.code,
+        footer: modelInstalled(l) ? "downloaded" : `${Math.round(PACKS[l.pack]!.bytes / 1e6)} MB download`,
+      }))
+      const code = await context.ui.dialog.select({
+        title: "Dictation language",
+        placeholder: "Search",
+        options,
+        current: language.code,
+      })
+      const chosen = LANGUAGES.find((l) => l.code === code)
+      if (chosen) await chooseLanguage(chosen)
+    }
 
     // First use downloads the engine and the model, which can take a while: do it in the background
     // instead of holding a "recording" state, and tell the user when it is done.
@@ -305,6 +346,15 @@ export default Plugin.define({
               voiceMode ? "success" : "info",
             )
           },
+        },
+        {
+          id: "voicer.language",
+          title: "Voice: dictation language",
+          group: "Voicer",
+          palette: true,
+          slash: { name: "voice-language" },
+          enabled: () => true,
+          run: () => void pickLanguageDialog(),
         },
         {
           id: "voicer.toggle",

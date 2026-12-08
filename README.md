@@ -16,14 +16,24 @@ microphone and transcribes it with [tinyasr](https://github.com/dkaraush/tinyasr
 
 ## Speech model
 
-One small model does all the work: tinyasr's `en-ru-uk` recognizer (about 63M parameters, int4), which writes
-punctuation and capitals itself, plus the Silero voice detector.
+The speech engine is [tinyasr](https://github.com/dkaraush/tinyasr): small models (about 63M parameters, int4) that
+write punctuation and capitals themselves, plus the Silero voice detector.
 
-- **Languages:** English, Russian, Ukrainian. `language: "auto"` picks between English and Russian.
-- **Size:** 34 MB download, 38 MB on disk, about 46 MB in memory while loaded.
+- **Languages:** 34, in packs of one to seven languages. English, Russian and Ukrainian share one pack; French and German
+  another; and so on. Pick one with `/voice-language` (a searchable list showing which packs are already downloaded), or set
+  the `language` option. Without either, the system locale decides, then English.
+  English, Spanish, Italian, Portuguese, Russian, Ukrainian, French, German, Polish, Czech, Slovak, Bulgarian, Serbian
+  (Cyrillic and Latin), Croatian, Bosnian, Slovenian, Macedonian, Turkish, Azerbaijani, Uzbek (Latin and Cyrillic), Arabic,
+  Persian, Hindi, Marathi, Urdu, Indonesian, Malay, Vietnamese, Khmer, Korean, Chinese (Simplified and Traditional).
+- **Size:** only the pack for your language is downloaded: 29 to 38 MB, about 46 MB in memory while loaded.
+- **English in other packs:** a pack recognizes only its own languages, so English terms inside French, German, Polish
+  and some other languages come out spelled by ear. The packs that also know English are the English+Russian+Ukrainian,
+  English+Spanish+Italian+Portuguese, English+Persian, English+Khmer and Uzbek ones.
 - **Speed:** loading takes about 0.1 s, so the model is read when you start dictating and dropped after five idle
   minutes. OpenCode windows you are not dictating in hold no model memory.
-- **Accuracy** (word error rate on FLEURS, from the tinyasr README): Russian 5.5 %, English 7.6 %, Ukrainian 6.1 %.
+- **Accuracy** (word error rate on FLEURS, from the tinyasr README): Russian 5.5 %, English 7.6 %, Ukrainian 6.1 %,
+  Spanish 5.2 %, German 6.9 %, French 8.4 %. Other languages are listed in the tinyasr README.
+  I have only tried Russian, English and French by ear myself.
 - **Limits:** no vocabulary hint, so rare terms (`sidebar`, library names) may come out spelled by ear.
 - **Pinned:** the files come from one commit of the tinyasr repository and are checked by SHA-256 after download.
 
@@ -51,7 +61,7 @@ string form, which has no options):
 
 | option | default | meaning |
 |---|---|---|
-| `language` | `ru` | `ru`, `en`, `uk` or `auto` (picks between English and Russian) |
+| `language` | system locale | language code such as `en`, `ru`, `fr`, `zh-Hant`; `/voice-language` overrides it and is remembered |
 | `mic` | system default | input device name |
 | `silenceMs` | `1200` | quiet that ends a `ctrl+g` recording |
 | `submit` | `false` | send the prompt right after inserting the text |
