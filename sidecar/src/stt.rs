@@ -27,18 +27,20 @@ impl Engine {
         self.models.langs().into_iter().map(String::from).collect()
     }
 
-    /// Language codes to recognize in. "auto" lets the model pick between English and Russian.
+    /// Language codes to recognize in: one, or several separated by commas (the model picks per sentence).
     pub fn resolve_language(&self, language: &str) -> Result<Vec<String>, String> {
         let known = self.languages();
-        if language.eq_ignore_ascii_case("auto") {
-            return Ok(known.into_iter().filter(|l| l == "en" || l == "ru").collect());
+        let mut wanted = Vec::new();
+        for code in language.split(',').map(str::trim).filter(|c| !c.is_empty()) {
+            match known.iter().find(|k| k.eq_ignore_ascii_case(code)) {
+                Some(found) => wanted.push(found.clone()),
+                None => return Err(format!("language \"{code}\" is not in this model (available: {})", known.join(", "))),
+            }
         }
-        let wanted = language.to_ascii_lowercase();
-        if known.contains(&wanted) {
-            Ok(vec![wanted])
-        } else {
-            Err(format!("language \"{language}\" is not supported (available: {})", known.join(", ")))
+        if wanted.is_empty() {
+            return Err("no language given".to_string());
         }
+        Ok(wanted)
     }
 }
 
