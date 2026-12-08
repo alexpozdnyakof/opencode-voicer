@@ -35,7 +35,9 @@ write punctuation and capitals themselves, plus the Silero voice detector.
   Spanish 5.2 %, German 6.9 %, French 8.4 %. Other languages are listed in the tinyasr README.
   I have only tried Russian, English and French by ear myself.
 - **Limits:** no vocabulary hint, so rare terms (`sidebar`, library names) may come out spelled by ear.
-- **Pinned:** the files come from one commit of the tinyasr repository and are checked by SHA-256 after download.
+- **Pinned:** the files are one commit of the tinyasr repository, mirrored in this repository's `models-4171b3a` release
+  (the plugin falls back to tinyasr's own repository if that fails) and checked by SHA-256 after download.
+  `scripts/mirror-models.mts` makes the mirror.
 
 ## Install
 

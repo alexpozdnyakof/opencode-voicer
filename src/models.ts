@@ -47,7 +47,17 @@ export const VAD: ModelFile = {
 
 export const MODEL_DIR = `tinyasr-${TINYASR_COMMIT.slice(0, 7)}`
 
-export const modelUrl = (file: ModelFile) =>
-  process.env.OPENCODE_VOICER_MODEL_BASE
-    ? `${process.env.OPENCODE_VOICER_MODEL_BASE.replace(/\/$/, "")}/${file.remote.split("/").pop()}`
-    : `https://raw.githubusercontent.com/dkaraush/tinyasr/${TINYASR_COMMIT}/${file.remote}`
+const upstream = (file: ModelFile) =>
+  `https://raw.githubusercontent.com/dkaraush/tinyasr/${TINYASR_COMMIT}/${file.remote}`
+
+/**
+ * Where to download a file from, in the order to try: this project's release (`models-<commit>`), then the tinyasr
+ * repository. OPENCODE_VOICER_MODEL_BASE (comma-separated directories) replaces both, for tests and mirrors.
+ */
+export function modelUrls(file: ModelFile, repo: string | null): string[] {
+  const name = file.remote.split("/").pop()!
+  const override = process.env.OPENCODE_VOICER_MODEL_BASE
+  if (override) return override.split(",").map((base) => `${base.trim().replace(/\/$/, "")}/${name}`)
+  const mirror = repo ? [`https://github.com/${repo}/releases/download/models-${TINYASR_COMMIT.slice(0, 7)}/${name}`] : []
+  return [...mirror, upstream(file)]
+}

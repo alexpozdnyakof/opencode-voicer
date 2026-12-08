@@ -5,7 +5,7 @@ import { pipeline } from "node:stream/promises"
 import { createGunzip } from "node:zlib"
 import { download } from "./download"
 import type { Language } from "./languages"
-import { MODEL_DIR, modelUrl, PACKS, VAD } from "./models"
+import { MODEL_DIR, modelUrls, PACKS, VAD } from "./models"
 import { cacheDir, engineDir, githubRepo, pkg, platformKey, sidecarBinary } from "./paths"
 
 export type Progress = (what: string, fraction: number) => void
@@ -98,11 +98,17 @@ export async function ensureModel(language: Language, onProgress?: Progress): Pr
     paths[file.name] = dest
     if (existsSync(dest)) continue
     const gz = `${dest}.gz`
-    await download(modelUrl(file), gz, {
-      bytes: file.bytes,
-      sha256: file.sha256,
-      onProgress: (f) => onProgress?.("model", f),
-    })
+    let failure: unknown
+    for (const url of modelUrls(file, githubRepo())) {
+      try {
+        await download(url, gz, { bytes: file.bytes, sha256: file.sha256, onProgress: (f) => onProgress?.("model", f) })
+        failure = undefined
+        break
+      } catch (err) {
+        failure ??= err // keep the first error: it names the preferred source
+      }
+    }
+    if (failure) throw failure
     await unpack(gz, dest)
   }
   return { asr: paths[asr.name]!, vad: paths[VAD.name]! }

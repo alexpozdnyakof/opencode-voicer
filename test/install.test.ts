@@ -79,7 +79,7 @@ test("downloads the model, unpacks it and reuses it", async () => {
   Object.assign(models.PACKS["fr-de"]!, { bytes: asr.length, sha256: sha(asr) })
   Object.assign(models.VAD, { bytes: vad.length, sha256: sha(vad) })
   const srv = await serve({ "/fr-de.tzf.gz": asr, "/silero_vad.onnx.gz": vad })
-  process.env.OPENCODE_VOICER_MODEL_BASE = srv.url
+  process.env.OPENCODE_VOICER_MODEL_BASE = `http://127.0.0.1:1, ${srv.url}` // the first source is dead
   try {
     const first = await ensureModel(french)
     assert.ok(first.asr.startsWith(cache))
